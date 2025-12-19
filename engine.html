@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>VT_HIDDEN_ENGINE_V3</title>
+    <style>
+        body { 
+            background-color: #0f172a; 
+            color: white; 
+            font-family: "Segoe UI", sans-serif; 
+            display: flex; 
+            flex-direction: column; 
+            align-items: center; 
+            justify-content: center; 
+            height: 100vh; 
+            margin: 0; 
+            overflow: hidden; 
+            transition: opacity 0.2s ease-out;
+        }
+        .container {
+            text-align: center;
+            padding: 40px;
+            background: linear-gradient(135deg, #1e293b 0%, #334155 100%);
+            border-radius: 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.3);
+            max-width: 400px;
+            animation: fadeIn 0.3s ease-out;
+        }
+        .status { 
+            margin-top: 20px; 
+            font-size: 1rem; 
+            color: #94a3b8; 
+            min-height: 24px;
+            transition: color 0.2s ease;
+        }
+        .mic-btn { 
+            background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%); 
+            border: none; 
+            padding: 15px 30px; 
+            border-radius: 12px; 
+            color: white; 
+            cursor: pointer; 
+            margin-top: 25px; 
+            font-weight: bold;
+            font-size: 16px;
+            transition: all 0.2s ease;
+            box-shadow: 0 4px 15px rgba(239, 68, 68, 0.3);
+        }
+        .mic-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 20px rgba(239, 68, 68, 0.4);
+        }
+        .hidden-hint { 
+            font-size: 0.85rem; 
+            color: #64748b; 
+            margin-top: 25px; 
+            text-align: center;
+            opacity: 0.8;
+        }
+        .minimized { 
+            width: 1px !important; 
+            height: 1px !important; 
+            overflow: hidden !important; 
+            position: fixed !important; 
+            top: -9999px !important; 
+            left: -9999px !important; 
+            opacity: 0 !important;
+        }
+        .success-icon {
+            width: 60px;
+            height: 60px;
+            margin: 0 auto 20px;
+            background: linear-gradient(135deg, #22c55e 0%, #16a34a 100%);
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            animation: scaleIn 0.3s ease-out;
+        }
+        @keyframes fadeIn {
+            from { opacity: 0; transform: scale(0.9); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        @keyframes scaleIn {
+            from { transform: scale(0); }
+            to { transform: scale(1); }
+        }
+        .hide-animation {
+            animation: fadeOut 0.3s ease-out forwards;
+        }
+        @keyframes fadeOut {
+            from { opacity: 1; transform: scale(1); }
+            to { opacity: 0; transform: scale(0.8); }
+        }
+    </style>
+</head>
+<body>
+    <div class="container" id="mainContainer">
+        <h3>🎙️ دستیار صوتی VT</h3>
+        <div id="status" class="status">در حال آماده‌سازی...</div>
+        <button id="permBtn" class="mic-btn" onclick="requestPermission()">دسترسی به میکروفون</button>
+        <p class="hidden-hint">این پنجره به صورت خودکار بسته می‌شود</p>
+    </div>
+
+    <script>
+        const statusDiv = document.getElementById('status');
+        const permBtn = document.getElementById('permBtn');
+        const mainContainer = document.getElementById('mainContainer');
+        let ws;
+        let recognition;
+        let reconnectInterval;
+
+        // --- مدیریت وضعیت دسترسی میکروفون ---
+        const STORAGE_KEYS = {
+            MIC_GRANTED: 'vt_mic_granted',
+            SESSION_ID: 'vt_session_id',
+            FIRST_RUN: 'vt_first_run',
+            LAST_ACCESS: 'vt_last_access'
+        };
+
+        // ایجاد شناسه سشن منحصر به فرد
+        function generateSessionId() {
+            return Date.now().toString(36) + Math.random().toString(36).substr(2);
+        }
+
+        // بررسی اینکه آیا این اولین اجرا پس از ریستارت سیستم است
+        function isFirstRunAfterRestart() {
+            const lastAccess = localStorage.getItem(STORAGE_KEYS.LAST_ACCESS);
+            const currentSession = generateSessionId();
+            const storedSession = localStorage.getItem(STORAGE_KEYS.SESSION_ID);
+            
+            localStorage.setItem(STORAGE_KEYS.SESSION_ID, currentSession);
+            
+            // اگر آخرین دسترسی بیش از 1 ساعت پیش بوده، احتمالاً ریستارت شده
+            if (!lastAccess || (Date.now() - parseInt(lastAccess)) > 3600000) {
+                localStorage.setItem(STORAGE_KEYS.FIRST_RUN, 'true');
+                return true;
+            }
+            
+            return false;
+        }
+
+        // ذخیره وضعیت دسترسی میکروفون
+        function setMicPermissionGranted() {
+            localStorage.setItem(STORAGE_KEYS.MIC_GRANTED, 'true');
+            localStorage.setItem(STORAGE_KEYS.LAST_ACCESS, Date.now().toString());
+            localStorage.setItem(STORAGE_KEYS.FIRST_RUN, 'false');
+        }
+
+        // بررسی وضعیت دسترسی ذخیره شده
+        function isMicPermissionGranted() {
+            return localStorage.getItem(STORAGE_KEYS.MIC_GRANTED) === 'true';
+        }
+
+        // نمایش موفقیت آمیز بودن دسترسی
+        function showSuccessAndHide() {
+            const successHTML = `
+                <div class="success-icon">✓</div>
+                <div style="color: #22c55e; font-size: 18px; margin-bottom: 15px;">موفقیت‌آمیز!</div>
+                <div style="color: #94a3b8; font-size: 14px;">دسترسی به میکروفون فعال شد</div>
+            `;
+            mainContainer.innerHTML = successHTML;
+            
+            // مخفی‌سازی سریع (کمتر از 300ms)
+            setTimeout(() => {
+                mainContainer.classList.add('hide-animation');
+                setTimeout(() => {
+                    document.body.classList.add('minimized');
+                    window.moveTo(-9999, -9999);
+                    window.resizeTo(1, 1);
+                }, 200);
+            }, 100);
+        }
+
+        // مخفی‌سازی فوری اگر دسترسی از قبل فعال است
+        function hideImmediatelyIfGranted() {
+            if (isMicPermissionGranted() && !isFirstRunAfterRestart()) {
+                document.body.classList.add('minimized');
+                window.moveTo(-9999, -9999);
+                window.resizeTo(1, 1);
+                return true;
+            }
+            return false;
+        }
+
+        // بررسی مجوز در ابتدا
+        navigator.permissions.query({name:'microphone'}).then(function(result) {
+            if (result.state == 'granted') {
+                setMicPermissionGranted();
+                if (!hideImmediatelyIfGranted()) {
+                    showSuccessAndHide();
+                }
+            } else if (result.state == 'prompt') {
+                statusDiv.innerText = "برای فعال‌سازی روی دکمه کلیک کنید";
+            } else {
+                statusDiv.innerText = "⚠️ دسترسی به میکروفون مسدود است";
+                statusDiv.style.color = "#ef4444";
+            }
+        }).catch(() => {
+            // اگر مرورگر از permissions API پشتیبانی نکند
+            if (isMicPermissionGranted()) {
+                hideImmediatelyIfGranted();
+            }
+        });
+
+        function requestPermission() {
+            statusDiv.innerText = "در حال درخواست دسترسی...";
+            permBtn.disabled = true;
+            
+            initSpeech();
+            try {
+                recognition.start();
+                statusDiv.innerText = "لطفاً اجازه دهید...";
+                
+                setTimeout(() => { 
+                    recognition.stop(); 
+                    setMicPermissionGranted();
+                    showSuccessAndHide();
+                }, 1500);
+            } catch(e) {
+                statusDiv.innerText = "خطا در دسترسی به میکروفون";
+                statusDiv.style.color = "#ef4444";
+                permBtn.disabled = false;
+            }
+        }
+
+        function connect() {
+            ws = new WebSocket('ws://localhost:8765');
+
+            ws.onopen = () => {
+                statusDiv.innerText = "✅ متصل به هسته مرکزی";
+                statusDiv.style.color = "#22c55e";
+                clearInterval(reconnectInterval);
+                initSpeech();
+                // مخفی کردن پنجره پس از اتصال موفق
+                if (!document.body.classList.contains('minimized')) {
+                    setTimeout(() => {
+                        document.body.classList.add('minimized');
+                        window.moveTo(-9999, -9999);
+                        window.resizeTo(1, 1);
+                    }, 1000);
+                }
+                // ارسال سیگنال آمادگی به سرور
+                ws.send(JSON.stringify({ type: 'READY', timestamp: Date.now() }));
+            };
+
+            ws.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.action === 'START') startListening();
+                else if (data.action === 'STOP') stopListening();
+            };
+
+            ws.onclose = () => {
+                statusDiv.innerText = "⚠️ قطع اتصال...";
+                statusDiv.style.color = "#ef4444";
+                if (!reconnectInterval) {
+                    reconnectInterval = setInterval(connect, 3000);
+                }
+            };
+        }
+
+        function initSpeech() {
+            if (!('webkitSpeechRecognition' in window)) return;
+            if (recognition) return;
+
+            recognition = new webkitSpeechRecognition();
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = 'fa-IR';
+
+            recognition.onresult = (event) => {
+                for (let i = event.resultIndex; i < event.results.length; ++i) {
+                    if (event.results[i].isFinal) {
+                        ws.send(JSON.stringify({ type: 'FINAL', text: event.results[i][0].transcript }));
+                        recognition.stop();
+                        setTimeout(() => { try { recognition.start(); } catch(e){} }, 50);
+                    } else {
+                        ws.send(JSON.stringify({ type: 'INTERIM', text: event.results[i][0].transcript }));
+                    }
+                }
+            };
+            
+            recognition.onend = () => {
+                ws.send(JSON.stringify({ type: 'STATUS', state: 'STOPPED' }));
+            };
+        }
+
+        function startListening() {
+            if (!recognition) initSpeech();
+            try { recognition.start(); } catch (e) {}
+        }
+
+        function stopListening() {
+            if (recognition) recognition.stop();
+        }
+
+        connect();
+    </script>
+</body>
+</html>
